@@ -1,0 +1,47 @@
+name: Build mods
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Build all zips
+        run: |
+          mkdir -p out
+          FAIL=0
+          ls -la
+          for z in *.zip; do
+            name="${z%.zip}"
+            name="${name// /_}"
+            echo "===== $z ====="
+            mkdir -p "work/$name"
+            unzip -q "$z" -d "work/$name"
+            find "work/$name" -maxdepth 3 | head -n 40
+            F=$(find "work/$name" \( -name gradlew -o -name build.gradle -o -name build.gradle.kts -o -name pom.xml \) | awk '{print length, $0}' | sort -n | head -n1 | cut -d' ' -f2-)
+            if [ -z "$F" ]; then echo "NO BUILD FILE in $z"; FAIL=1; continue; fi
+            (
+              cd "$(dirname "$F")"
+              if [ -f gradlew ]; then chmod +x gradlew; ./gradlew build
+              elif [ -f build.gradle ] || [ -f build.gradle.kts ]; then gradle build
+              else mvn -B package; fi
+            ) || { echo "BUILD FAILED: $z"; FAIL=1; }
+            mkdir -p "out/$name"
+            find "work/$name" \( -path "*/build/libs/*.jar" -o -path "*/target/*.jar" \) -not -name "*-sources.jar" -not -name "*-javadoc.jar" -exec cp {} "out/$name/" \;
+          done
+          exit $FAIL
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mods
+          path: out
+          if-no-files-found: warn
